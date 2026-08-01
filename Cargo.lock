@@ -44,7 +44,7 @@ dependencies = [
 
 [[package]]
 name = "figen"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "figen-proc-macros",
  "heapless",
@@ -56,7 +56,7 @@ dependencies = [
 
 [[package]]
 name = "figen-proc-macros"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "darling",
  "proc-macro2",
