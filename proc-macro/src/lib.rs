@@ -189,6 +189,65 @@ pub fn derive_configuration(input: TokenStream) -> TokenStream {
         }
     });
 
+    let initializers = field_defs.iter().map(|field_def| {
+        let field = &field_def.ident;
+        let ty = &field_def.ty;
+        let key = field_def
+            .attrs
+            .key
+            .clone()
+            .unwrap_or_else(|| LitStr::new(field.to_string().as_str(), field.span()));
+
+        let initialize_call = if let Type::Array(_) = ty {
+            let indices = if let Some(indices) = &field_def.attrs.indices {
+                quote!(figen::binder::ArrayConfigIndicesMode::Custom(&[#(#indices),*]))
+            } else {
+                quote!(figen::binder::ArrayConfigIndicesMode::ZeroIndexed)
+            };
+
+            quote!(
+                figen::binder::ArrayConfigInitializer::initialize(
+                    #indices,
+                    path,
+                    loader,
+                )
+            )
+        } else if let Some(array_ref) = &field_def.attrs.array_ref {
+            let array_ref_key = &array_ref.key;
+            let prefix = if let Some(prefix) = &array_ref.prefix {
+                quote!(Some(#prefix))
+            } else {
+                quote!(None)
+            };
+
+            quote!(
+                figen::binder::ArrayRefInitializer::initialize(
+                    #array_ref_key,
+                    #prefix,
+                    path,
+                    loader,
+                )
+            )
+        } else {
+            quote!(
+                <#ty as figen::binder::ConfigInitializer<T, U>>::initialize(path, loader)
+            )
+        };
+
+        if field_def.attrs.flatten {
+            quote!(let #field: #ty = #initialize_call?;)
+        } else {
+            quote!(
+                path.push(#key);
+                let _result = #initialize_call;
+                path.pop();
+                let #field: #ty = _result?;
+            )
+        }
+    });
+
+    let initialized_fields = field_defs.iter().map(|field_def| &field_def.ident);
+
     let result_expand = if field_defs.iter().all(|f| f.attrs.optional) {
         quote!(let mut result = Err(figen::error::Error::NotFound);)
     } else {
@@ -199,10 +258,26 @@ pub fn derive_configuration(input: TokenStream) -> TokenStream {
             T: figen::BindPath,
             U: figen::loader::PropertyLoader,
         {
+            #[cold]
+            #[inline(never)]
             fn bind(&mut self, path: &mut T, loader: &U) -> figen::error::Result<()> {
                 #result_expand
                 #(#bindings);*
                 result
+            }
+        }
+
+        impl<T, U> figen::binder::ConfigInitializer<T, U> for #ident where
+            T: figen::BindPath,
+            U: figen::loader::PropertyLoader,
+        {
+            #[cold]
+            #[inline(never)]
+            fn initialize(path: &mut T, loader: &U) -> figen::error::Result<Self> {
+                #(#initializers)*
+                Ok(Self {
+                    #(#initialized_fields),*
+                })
             }
         }
     ).into()
@@ -226,16 +301,28 @@ pub fn derive_config_binder(input: TokenStream) -> TokenStream {
     let (_, ty_generics, _) = input.generics.split_for_impl();
 
     quote!(
+        impl #impl_generics figen::binder::ConfigInitializer<T, U> for #ident #ty_generics
+        #where_clause
+        {
+            #[cold]
+            #[inline(never)]
+            fn initialize(path: &mut T, loader: &U) -> figen::Result<Self> {
+                let key = path.current_path();
+                let value: figen::str_ty!() = loader.load_str_value(key)?;
+                value
+                    .as_str()
+                    .try_into()
+                    .map_err(|_| figen::error::Error::ParseError)
+            }
+        }
+
         impl #impl_generics figen::binder::ConfigBinder<T, U> for #ident #ty_generics
         #where_clause
         {
+            #[cold]
+            #[inline(never)]
             fn bind(&mut self, path: &mut T, loader: &U) -> figen::Result<()> {
-                let key = path.current_path();
-                let value: figen::str_ty!() = loader.load_str_value(key)?;
-                *self = value
-                    .as_str()
-                    .try_into()
-                    .map_err(|_| figen::error::Error::ParseError)?;
+                *self = <Self as figen::binder::ConfigInitializer<T, U>>::initialize(path, loader)?;
                 Ok(())
             }
         }

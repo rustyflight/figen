@@ -1,7 +1,6 @@
-use crate::error::Error::NotFound;
+use crate::error::Error;
 use crate::loader::PropertyLoader;
 use crate::BindPath;
-use core::mem::MaybeUninit;
 
 pub const MAX_ARRAY_SIZE: usize = 1024;
 const MAX_ARRAY_KEY_SIZE_STR: usize = 4;
@@ -30,6 +29,14 @@ where
     fn bind(&mut self, path: &mut T, loader: &U) -> crate::error::Result<()>;
 }
 
+pub trait ConfigInitializer<T, U>: Sized
+where
+    T: BindPath,
+    U: PropertyLoader,
+{
+    fn initialize(path: &mut T, loader: &U) -> crate::error::Result<Self>;
+}
+
 /// ConfigBinder implementation for [std::string::String] types.
 #[cfg(feature = "std")]
 impl<T, U> ConfigBinder<T, U> for std::string::String
@@ -37,10 +44,24 @@ where
     T: BindPath,
     U: PropertyLoader,
 {
+    #[cold]
+    #[inline(never)]
     fn bind(&mut self, path: &mut T, loader: &U) -> crate::error::Result<()> {
-        let key = path.current_path();
-        *self = loader.load_str_value(key)?.into();
+        *self = Self::initialize(path, loader)?;
         Ok(())
+    }
+}
+
+#[cfg(feature = "std")]
+impl<T, U> ConfigInitializer<T, U> for std::string::String
+where
+    T: BindPath,
+    U: PropertyLoader,
+{
+    #[cold]
+    #[inline(never)]
+    fn initialize(path: &mut T, loader: &U) -> crate::error::Result<Self> {
+        loader.load_str_value(path.current_path()).map(Into::into)
     }
 }
 
@@ -54,10 +75,24 @@ where
     T: BindPath,
     U: PropertyLoader,
 {
+    #[cold]
+    #[inline(never)]
     fn bind(&mut self, path: &mut T, loader: &U) -> crate::error::Result<()> {
-        let key = path.current_path();
-        *self = loader.load_str_value(key)?.into();
+        *self = Self::initialize(path, loader)?;
         Ok(())
+    }
+}
+
+#[cfg(not(feature = "std"))]
+impl<const N: usize, T, U> ConfigInitializer<T, U> for heapless::String<N>
+where
+    T: BindPath,
+    U: PropertyLoader,
+{
+    #[cold]
+    #[inline(never)]
+    fn initialize(path: &mut T, loader: &U) -> crate::error::Result<Self> {
+        loader.load_str_value(path.current_path()).map(Into::into)
     }
 }
 
@@ -74,6 +109,59 @@ pub struct ArrayConfigBinder<'a, T> {
     items: &'a mut [T],
 }
 
+pub struct ArrayConfigInitializer;
+
+impl ArrayConfigInitializer {
+    #[cold]
+    #[inline(never)]
+    pub fn initialize<B, U, T, const N: usize>(
+        mode: ArrayConfigIndicesMode<'_>,
+        path: &mut T,
+        loader: &U,
+    ) -> crate::error::Result<[B; N]>
+    where
+        B: ConfigInitializer<T, U>,
+        T: BindPath,
+        U: PropertyLoader,
+    {
+        assert!(
+            N <= MAX_ARRAY_SIZE,
+            "Array size exceeds maximum allowed size of {}",
+            MAX_ARRAY_SIZE
+        );
+
+        let mut items = heapless::Vec::<B, N>::new();
+        match mode {
+            ArrayConfigIndicesMode::ZeroIndexed => {
+                for index in 0..N {
+                    let key: heapless::String<{ MAX_ARRAY_KEY_SIZE_STR }> =
+                        heapless::String::try_from(index as u32)
+                            .expect("Index too large for heapless::String<4>");
+                    path.push_array_index(key.as_str());
+                    let result = B::initialize(path, loader);
+                    path.pop_array_index();
+                    items.push(result?).unwrap_or_else(|_| unreachable!());
+                }
+            }
+            ArrayConfigIndicesMode::Custom(indices) => {
+                assert_eq!(
+                    indices.len(),
+                    N,
+                    "Array indices length does not match array size"
+                );
+                for index in indices {
+                    path.push_array_index(index);
+                    let result = B::initialize(path, loader);
+                    path.pop_array_index();
+                    items.push(result?).unwrap_or_else(|_| unreachable!());
+                }
+            }
+        }
+
+        Ok(items.into_array().unwrap_or_else(|_| unreachable!()))
+    }
+}
+
 impl<'a, T> ArrayConfigBinder<'a, T> {
     pub fn new(mode: ArrayConfigIndicesMode<'a>, items: &'a mut [T]) -> Self {
         Self { mode, items }
@@ -86,6 +174,8 @@ where
     T: BindPath,
     U: PropertyLoader,
 {
+    #[cold]
+    #[inline(never)]
     fn bind(&mut self, path: &mut T, loader: &U) -> crate::error::Result<()> {
         use ArrayConfigIndicesMode::*;
         assert!(
@@ -94,7 +184,7 @@ where
             MAX_ARRAY_SIZE
         );
 
-        let mut result = Err(NotFound);
+        let mut result = Err(Error::NotFound);
         match self.mode {
             ZeroIndexed => {
                 for (i, item) in self.items.iter_mut().enumerate() {
@@ -107,7 +197,7 @@ where
                             result = result.or(Ok(()));
                         }
                         Err(e) => {
-                            if e != NotFound {
+                            if e != Error::NotFound {
                                 return Err(e);
                             }
                         }
@@ -123,7 +213,7 @@ where
                             result = result.or(Ok(()));
                         }
                         Err(e) => {
-                            if e != NotFound {
+                            if e != Error::NotFound {
                                 return Err(e);
                             }
                         }
@@ -146,6 +236,37 @@ pub struct ArrayRefBinder<'a, T> {
     value: &'a mut T,
 }
 
+pub struct ArrayRefInitializer;
+
+impl ArrayRefInitializer {
+    #[cold]
+    #[inline(never)]
+    pub fn initialize<B, T, U>(
+        array_ref: &'static str,
+        prefix: Option<&'static str>,
+        path: &mut T,
+        loader: &U,
+    ) -> crate::error::Result<B>
+    where
+        B: ConfigInitializer<T, U>,
+        T: BindPath,
+        U: PropertyLoader,
+    {
+        let index: crate::str_ty!() = loader.load_str_value(path.current_path())?;
+        let key = if let Some(prefix) = prefix {
+            index.strip_prefix(prefix)
+        } else {
+            Some(index.as_str())
+        }
+        .ok_or(Error::NotFound)?;
+
+        let mut ref_path = T::new();
+        ref_path.push(array_ref);
+        ref_path.push_array_index(key);
+        B::initialize(&mut ref_path, loader)
+    }
+}
+
 impl<'a, T> ArrayRefBinder<'a, T> {
     pub fn new(array_ref: &'static str, prefix: Option<&'static str>, value: &'a mut T) -> Self {
         Self {
@@ -165,6 +286,8 @@ where
     T: BindPath,
     U: PropertyLoader,
 {
+    #[cold]
+    #[inline(never)]
     fn bind(&mut self, path: &mut T, loader: &U) -> crate::error::Result<()> {
         let index: crate::str_ty!() = loader.load_str_value(path.current_path())?;
         let key = if let Some(prefix) = self.prefix {
@@ -190,11 +313,24 @@ where
     T: BindPath,
     U: PropertyLoader,
 {
+    #[cold]
+    #[inline(never)]
     fn bind(&mut self, path: &mut T, loader: &U) -> crate::error::Result<()> {
-        let key = path.current_path();
-        *self = loader.load_bool_value(key)?;
+        *self = Self::initialize(path, loader)?;
 
         Ok(())
+    }
+}
+
+impl<T, U> ConfigInitializer<T, U> for bool
+where
+    T: BindPath,
+    U: PropertyLoader,
+{
+    #[cold]
+    #[inline(never)]
+    fn initialize(path: &mut T, loader: &U) -> crate::error::Result<Self> {
+        loader.load_bool_value(path.current_path())
     }
 }
 
@@ -213,49 +349,76 @@ where
     T: BindPath,
     U: PropertyLoader,
 {
+    #[cold]
+    #[inline(never)]
     fn bind(&mut self, path: &mut T, loader: &U) -> crate::error::Result<()> {
-        let key = path.current_path();
-        let value = loader.load_number_value(key)?;
-        *self = value
-            .try_into()
-            .map_err(|_| crate::error::Error::Overflow)?;
+        *self = Self::initialize(path, loader)?;
 
         Ok(())
     }
 }
 
+impl<N, T, U> ConfigInitializer<T, U> for N
+where
+    N: Numeric + TryFrom<i32>,
+    T: BindPath,
+    U: PropertyLoader,
+{
+    #[cold]
+    #[inline(never)]
+    fn initialize(path: &mut T, loader: &U) -> crate::error::Result<Self> {
+        loader
+            .load_number_value(path.current_path())?
+            .try_into()
+            .map_err(|_| Error::Overflow)
+    }
+}
+
 /// ConfigBinder implementation for `Option<V>` where `V` is another type that implements `ConfigBinder`.
 /// This allows for optional configuration values that may or may not be present in the configuration backend.
-/// If the value is not found, it sets the option to `None`
+/// Existing values are used as the binding baseline so their defaults are preserved when properties are absent.
 impl<T, U, V> ConfigBinder<T, U> for Option<V>
 where
     T: BindPath,
     U: PropertyLoader,
-    V: ConfigBinder<T, U>,
+    V: ConfigBinder<T, U> + ConfigInitializer<T, U>,
 {
+    #[cold]
+    #[inline(never)]
     fn bind(&mut self, path: &mut T, loader: &U) -> crate::error::Result<()> {
-        let mut maybe_value: MaybeUninit<V> = MaybeUninit::zeroed();
-
-        // SAFETY: If binding fails we return Err()
-        let value = unsafe { maybe_value.assume_init_mut() };
-        match value.bind(path, loader) {
-            Ok(()) => {
-                // SAFETY: We have successfully bound `maybe_value` and it is safe to assume it is initialized now.
-                *self = Some(unsafe { maybe_value.assume_init() });
-                Ok(())
-            }
-            Err(crate::error::Error::NotFound) => {
-                *self = None;
-                Ok(())
-            }
-            Err(crate::error::Error::Required) => {
-                *self = None;
-                Ok(())
-            }
-            Err(e) => {
-                // If any other error occurs, we propagate it
-                Err(e)
-            }
+        if let Some(value) = self.as_mut() {
+            return match value.bind(path, loader) {
+                Ok(()) | Err(Error::NotFound) => Ok(()),
+                Err(Error::Required) => {
+                    *self = None;
+                    Ok(())
+                }
+                Err(e) => Err(e),
+            };
         }
+
+        match V::initialize(path, loader) {
+            Ok(value) => {
+                *self = Some(value);
+                Ok(())
+            }
+            Err(Error::NotFound | Error::Required) => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+impl<T, U, V> ConfigInitializer<T, U> for Option<V>
+where
+    T: BindPath,
+    U: PropertyLoader,
+    V: ConfigBinder<T, U> + ConfigInitializer<T, U>,
+{
+    #[cold]
+    #[inline(never)]
+    fn initialize(path: &mut T, loader: &U) -> crate::error::Result<Self> {
+        let mut value = None;
+        value.bind(path, loader)?;
+        Ok(value)
     }
 }

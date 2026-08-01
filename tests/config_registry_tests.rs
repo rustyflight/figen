@@ -11,6 +11,11 @@ struct CustomType {
     value: i32,
 }
 
+#[derive(figen::ConfigBinder, Debug, PartialEq)]
+struct NonDefaultCustomType {
+    value: u8,
+}
+
 mod registry1 {
     use super::CustomType;
     use figen::config_registry;
@@ -37,6 +42,18 @@ impl TryFrom<&str> for CustomType {
     fn try_from(value: &str) -> Result<Self, Self::Error> {
         Ok(CustomType {
             value: value.parse().map_err(|_| "Failed to parse CustomType")?,
+        })
+    }
+}
+
+impl TryFrom<&str> for NonDefaultCustomType {
+    type Error = &'static str;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        Ok(Self {
+            value: value
+                .parse()
+                .map_err(|_| "Failed to parse NonDefaultCustomType")?,
         })
     }
 }
@@ -93,6 +110,186 @@ mod registry2 {
         num_property("field2.field.threshold", optional, ty = u8)
         num_property("field3", default = 30, ty = u16)
     );
+}
+
+mod optional_array_registry {
+    use super::NonDefaultCustomType;
+    use figen::config_registry;
+
+    config_registry!(
+        name = OptionalArrayConfig
+        version = 1
+
+        num_property("points[0].throttle", default = 10, optional, ty = u8)
+        num_property("points[0].scale", default = 90, optional, ty = u8)
+        num_property("points[1].throttle", optional, ty = u8)
+        num_property("points[1].scale", optional, ty = u8)
+        custom_property("optional_custom", optional, ty = NonDefaultCustomType)
+    );
+}
+
+#[test]
+fn should_preserve_defaulted_optional_array_item_when_values_are_absent() {
+    use optional_array_registry::*;
+
+    //
+    // Given
+    //
+    let loader = utils::MockLoader::new();
+
+    //
+    // When
+    //
+    let config: OptionalArrayConfig =
+        figen::load_config(&loader).expect("Failed to load configuration");
+
+    //
+    // Then
+    //
+    let point = config.points[0]
+        .as_ref()
+        .expect("Defaulted point should remain present");
+    assert_eq!(point.throttle, 10);
+    assert_eq!(point.scale, 90);
+}
+
+#[test]
+fn should_preserve_unconfigured_defaults_when_partially_overriding_optional_array_item() {
+    use optional_array_registry::*;
+
+    //
+    // Given
+    //
+    let loader = utils::MockLoader::new().with_data("points[0].throttle", "25");
+
+    //
+    // When
+    //
+    let config: OptionalArrayConfig =
+        figen::load_config(&loader).expect("Failed to load configuration");
+
+    //
+    // Then
+    //
+    let point = config.points[0]
+        .as_ref()
+        .expect("Defaulted point should remain present");
+    assert_eq!(point.throttle, 25);
+    assert_eq!(point.scale, 90);
+}
+
+#[test]
+fn should_leave_optional_array_item_without_defaults_absent_when_values_are_absent() {
+    use optional_array_registry::*;
+
+    //
+    // Given
+    //
+    let loader = utils::MockLoader::new();
+
+    //
+    // When
+    //
+    let config: OptionalArrayConfig =
+        figen::load_config(&loader).expect("Failed to load configuration");
+
+    //
+    // Then
+    //
+    assert!(config.points[1].is_none());
+}
+
+#[test]
+fn should_load_optional_array_item_without_defaults_when_values_are_present() {
+    use optional_array_registry::*;
+
+    //
+    // Given
+    //
+    let loader = utils::MockLoader::new()
+        .with_data("points[1].throttle", "50")
+        .with_data("points[1].scale", "80");
+
+    //
+    // When
+    //
+    let config: OptionalArrayConfig =
+        figen::load_config(&loader).expect("Failed to load configuration");
+
+    //
+    // Then
+    //
+    let point = config.points[1]
+        .as_ref()
+        .expect("Configured point should be present");
+    assert_eq!(point.throttle, 50);
+    assert_eq!(point.scale, 80);
+}
+
+#[test]
+fn should_leave_optional_array_item_absent_when_only_some_values_are_present() {
+    use optional_array_registry::*;
+
+    //
+    // Given
+    //
+    let loader = utils::MockLoader::new().with_data("points[1].throttle", "50");
+
+    //
+    // When
+    //
+    let config: OptionalArrayConfig =
+        figen::load_config(&loader).expect("Failed to load configuration");
+
+    //
+    // Then
+    //
+    assert!(config.points[1].is_none());
+}
+
+#[test]
+fn should_load_optional_custom_property_without_requiring_default() {
+    use optional_array_registry::*;
+
+    //
+    // Given
+    //
+    let loader = utils::MockLoader::new().with_data("optional_custom", "42");
+
+    //
+    // When
+    //
+    let config: OptionalArrayConfig =
+        figen::load_config(&loader).expect("Failed to load configuration");
+
+    //
+    // Then
+    //
+    assert_eq!(
+        config.optional_custom,
+        Some(NonDefaultCustomType { value: 42 })
+    );
+}
+
+#[test]
+fn should_leave_optional_custom_property_without_default_absent_when_value_is_absent() {
+    use optional_array_registry::*;
+
+    //
+    // Given
+    //
+    let loader = utils::MockLoader::new();
+
+    //
+    // When
+    //
+    let config: OptionalArrayConfig =
+        figen::load_config(&loader).expect("Failed to load configuration");
+
+    //
+    // Then
+    //
+    assert!(config.optional_custom.is_none());
 }
 
 #[test]
