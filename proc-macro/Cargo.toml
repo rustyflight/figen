@@ -20,7 +20,7 @@ darling = "0.23.0"
 proc-macro2 = "1.0.95"
 quote = "1.0.40"
 syn = {  version = "2.0.104", features = ["full"] }
-stringcase = "0.4.0"
+stringcase = "1.0.0"
 
 [features]
 std = []
