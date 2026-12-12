@@ -1,5 +1,4 @@
 variables:
-  BUILD_AGENT: $CI_REGISTRY/bkappz/build-agents
   CARGO_HOME: $CI_PROJECT_DIR/.cargo
   CARGO_TERM_COLOR: always
 
@@ -27,7 +26,7 @@ stages:
 
 rust::latest:
   stage: build
-  image: $BUILD_AGENT/rust:latest
+  image: registry.gitlab.com/bkappz/build-agents/rust:1.0.137
   parallel:
     matrix:
       - FEATURE_NAME: "no-default"
@@ -72,7 +71,7 @@ rust::nightly:
 
 pages:
   stage: deploy
-  image: $BUILD_AGENT/rust:latest
+  image: registry.gitlab.com/bkappz/build-agents/rust:1.0.137
   script:
     - cargo doc --no-deps --no-default-features --features "std serde" -p figen
     - rm -rf public
@@ -87,7 +86,7 @@ pages:
 
 release:validate:
   stage: release-validate
-  image: $BUILD_AGENT/rust:latest
+  image: registry.gitlab.com/bkappz/build-agents/rust:1.0.137
   script:
     - scripts/check-release-version.sh "$CI_COMMIT_TAG"
     - cargo publish --dry-run --locked --manifest-path proc-macro/Cargo.toml
@@ -96,7 +95,7 @@ release:validate:
 
 release:publish:
   stage: release
-  image: $BUILD_AGENT/rust:latest
+  image: registry.gitlab.com/bkappz/build-agents/rust:1.0.137
   needs:
     - job: release:validate
   resource_group: crates-io
