@@ -16,7 +16,7 @@ publish = ["crates-io"]
 proc-macro = true
 
 [dependencies]
-darling = "0.23.0"
+darling = "0.24.0"
 proc-macro2 = "1.0.95"
 quote = "1.0.40"
 syn = {  version = "2.0.104", features = ["full"] }
