@@ -26,7 +26,7 @@ stages:
 
 rust::latest:
   stage: build
-  image: registry.gitlab.com/bkappz/build-agents/rust:1.0.137
+  image: registry.gitlab.com/bkappz/build-agents/rust:1.0.137@sha256:596ac4b76d8cf43b760b5c0bfaf4f2343cb00a02917956179c29124cfa90a6cc
   parallel:
     matrix:
       - FEATURE_NAME: "no-default"
@@ -71,7 +71,7 @@ rust::nightly:
 
 pages:
   stage: deploy
-  image: registry.gitlab.com/bkappz/build-agents/rust:1.0.137
+  image: registry.gitlab.com/bkappz/build-agents/rust:1.0.137@sha256:596ac4b76d8cf43b760b5c0bfaf4f2343cb00a02917956179c29124cfa90a6cc
   script:
     - cargo doc --no-deps --no-default-features --features "std serde" -p figen
     - rm -rf public
@@ -86,7 +86,7 @@ pages:
 
 release:validate:
   stage: release-validate
-  image: registry.gitlab.com/bkappz/build-agents/rust:1.0.137
+  image: registry.gitlab.com/bkappz/build-agents/rust:1.0.137@sha256:596ac4b76d8cf43b760b5c0bfaf4f2343cb00a02917956179c29124cfa90a6cc
   script:
     - scripts/check-release-version.sh "$CI_COMMIT_TAG"
     - cargo publish --dry-run --locked --manifest-path proc-macro/Cargo.toml
@@ -95,7 +95,7 @@ release:validate:
 
 release:publish:
   stage: release
-  image: registry.gitlab.com/bkappz/build-agents/rust:1.0.137
+  image: registry.gitlab.com/bkappz/build-agents/rust:1.0.137@sha256:596ac4b76d8cf43b760b5c0bfaf4f2343cb00a02917956179c29124cfa90a6cc
   needs:
     - job: release:validate
   resource_group: crates-io
